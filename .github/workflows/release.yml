@@ -1,0 +1,142 @@
+name: Build & Release
+
+# Runs when work lands on main.
+# Builds Android Release APK and publishes it to GitHub Releases.
+# Pushes to other branches build nothing.
+
+on:
+  push:
+    branches:
+      - main
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+# Cancel any in-progress runs on main if a new push/merge arrives
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  version:
+    name: Read version
+    runs-on: ubuntu-latest
+    outputs:
+      tag: ${{ steps.get_version.outputs.TAG_NAME }}
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Extract version from pubspec.yaml
+        id: get_version
+        run: |
+          VERSION=$(grep '^version:' pubspec.yaml | sed 's/version: //' | sed 's/[[:space:]]//g' | cut -d'+' -f1 | tr -d '"' | tr -d "'")
+          echo "TAG_NAME=v$VERSION" >> "$GITHUB_OUTPUT"
+          echo "Target Release Tag: v$VERSION"
+
+  android:
+    name: Build Android APK
+    needs: version
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Java
+        uses: actions/setup-java@v4
+        with:
+          distribution: 'temurin'
+          java-version: '17'
+          cache: 'gradle'
+
+      - name: Set up Flutter
+        uses: subosito/flutter-action@v2
+        with:
+          channel: 'stable'
+          cache: true
+
+      - name: Install dependencies
+        run: flutter pub get
+
+      # ENV_FILE holds public values only: .env ships inside the app.
+      - name: Set up .env file
+        env:
+          ENV_CONTENT: ${{ secrets.ENV_FILE }}
+        run: |
+          if [ -z "$ENV_CONTENT" ]; then
+            echo "::error::GitHub Secret 'ENV_FILE' is missing or empty! Add it in Repository Settings -> Secrets and variables -> Actions."
+            exit 1
+          fi
+          printf '%s\n' "$ENV_CONTENT" > .env
+
+      - name: Set up google-services.json
+        env:
+          GOOGLE_SERVICES_JSON: ${{ secrets.GOOGLE_SERVICES_JSON }}
+        run: |
+          if [ -z "$GOOGLE_SERVICES_JSON" ]; then
+            echo "::error::GitHub Secret 'GOOGLE_SERVICES_JSON' is missing or empty! Add it in Repository Settings -> Secrets and variables -> Actions."
+            exit 1
+          fi
+          printf '%s\n' "$GOOGLE_SERVICES_JSON" > android/app/google-services.json
+
+      - name: Build Android Release APK
+        run: flutter build apk --release
+
+      - name: Rename APK
+        run: |
+          mkdir -p out
+          cp build/app/outputs/flutter-apk/app-release.apk "out/barakah-rannaghor-${{ needs.version.outputs.tag }}.apk"
+          cp build/app/outputs/flutter-apk/app-release.apk "out/barakah-rannaghor.apk"
+
+      - name: Upload APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: android-apk
+          path: out/*.apk
+          retention-days: 3
+
+  release:
+    name: Publish GitHub Release
+    needs: [version, android]
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Download builds
+        uses: actions/download-artifact@v4
+        with:
+          path: release-artifacts
+          merge-multiple: true
+
+      - name: Delete previous release and tag
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          PREV_TAG=$(gh release list --limit 1 --json tagName --jq '.[0].tagName // empty')
+          if [ -n "$PREV_TAG" ]; then
+            echo "Deleting previous release $PREV_TAG"
+            gh release delete "$PREV_TAG" --cleanup-tag -y || true
+            git push --delete origin "$PREV_TAG" 2>/dev/null || true
+          fi
+
+          NEW_TAG="${{ needs.version.outputs.tag }}"
+          if gh release view "$NEW_TAG" > /dev/null 2>&1; then
+            echo "Target tag $NEW_TAG already exists. Cleaning up before recreation..."
+            gh release delete "$NEW_TAG" --cleanup-tag -y || true
+            git push --delete origin "$NEW_TAG" 2>/dev/null || true
+          fi
+
+      - name: Create GitHub Release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          TAG="${{ needs.version.outputs.tag }}"
+          ls -la release-artifacts
+          gh release create "$TAG" release-artifacts/* \
+            --title "Barakah Rannaghor $TAG" \
+            --generate-notes
