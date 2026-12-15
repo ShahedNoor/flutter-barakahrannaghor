@@ -219,6 +219,44 @@ class RannaghorCubit extends Cubit<RannaghorState>
     }
   }
 
+  /// Pull-to-refresh handler: refreshes clock & fetches latest Firestore data.
+  Future<void> refresh() async {
+    final startedAt = DateTime.now();
+    emit(state.copyWith(now: startedAt));
+
+    try {
+      final results = await Future.wait<Object?>([
+        _repository.watchPublicMembers().first.catchError((_) => state.publicMembers),
+        _repository.watchOrders().first.catchError((_) => state.orders),
+        _repository.watchWeeklyMenu().first.catchError((_) => state.weeklyMenu),
+        _repository.watchCutoffs().first.catchError((_) => state.cutoffs),
+        _repository.watchDailyMenus().first.catchError((_) => state.dailyMenus),
+      ]).timeout(const Duration(seconds: 5));
+
+      if (!isClosed) {
+        emit(
+          state.copyWith(
+            now: DateTime.now(),
+            publicMembers: results[0] as List<MemberAccount>,
+            orders: results[1] as OrdersByDate,
+            weeklyMenu: results[2] as List<WeeklyMenuDay>,
+            cutoffs: results[3] as CutoffSettings,
+            dailyMenus: results[4] as Map<String, DailyMenu>,
+          ),
+        );
+      }
+    } catch (_) {
+      if (!isClosed) {
+        emit(state.copyWith(now: DateTime.now()));
+      }
+    }
+
+    final elapsed = DateTime.now().difference(startedAt);
+    if (elapsed < const Duration(milliseconds: 450)) {
+      await Future<void>.delayed(const Duration(milliseconds: 450) - elapsed);
+    }
+  }
+
   // ── Auth Actions ─────────────────────────────────────────────────────────
 
   Future<(RannaghorSession?, String?)> login({

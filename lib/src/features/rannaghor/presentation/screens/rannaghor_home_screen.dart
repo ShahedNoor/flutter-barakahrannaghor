@@ -204,11 +204,16 @@ class _RannaghorHomeScreenState extends State<RannaghorHomeScreen> {
                 ),
                 Divider(height: 1, color: colors.outlineVariant),
 
-                // Main scrollable body
+                // Main scrollable body with pull-to-refresh
                 Expanded(
-                  child: ListView(
-                    padding: const EdgeInsets.all(14),
-                    children: [
+                  child: RefreshIndicator(
+                    color: colors.primary,
+                    backgroundColor: Colors.white,
+                    onRefresh: () => context.read<RannaghorCubit>().refresh(),
+                    child: ListView(
+                      physics: const AlwaysScrollableScrollPhysics(),
+                      padding: const EdgeInsets.all(14),
+                      children: [
                       // ── SECTION 2: Daily Ordering Cutoff Strip ──────────────
                       _CutoffStrip(
                         now: state.now,
@@ -477,6 +482,7 @@ class _RannaghorHomeScreenState extends State<RannaghorHomeScreen> {
                       const SizedBox(height: 16),
                     ],
                   ),
+                ),
                 ),
               ],
             ),

@@ -40,7 +40,7 @@ class DeveloperCreditFooter extends StatelessWidget {
                   ),
                 ),
                 Text(
-                  'Shahed Noor · shahednoor.me',
+                  'Shahed Noor',
                   style: textTheme.bodySmall?.copyWith(
                     color: colors.primary,
                     fontWeight: FontWeight.w800,
