@@ -108,6 +108,19 @@ abstract class RannaghorRepository {
     required String password,
   });
 
+  FutureEither<void> updateChef({
+    required ChefAccount current,
+    required String staffId,
+    required String name,
+    required ChefShift shift,
+    required String specialty,
+    required bool active,
+    required List<ChefAccount> existingChefs,
+    String? newPassword,
+  });
+
+  FutureEither<void> deleteChef(ChefAccount chef);
+
   FutureEither<void> toggleChefActive(ChefAccount chef);
 
   FutureEither<void> resetUserPassword({

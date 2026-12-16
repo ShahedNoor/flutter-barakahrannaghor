@@ -106,6 +106,19 @@ abstract class RannaghorRemoteDataSource {
     required String password,
   });
 
+  Future<void> updateChef({
+    required ChefAccount current,
+    required String staffId,
+    required String name,
+    required ChefShift shift,
+    required String specialty,
+    required bool active,
+    required List<ChefAccount> existingChefs,
+    String? newPassword,
+  });
+
+  Future<void> deleteChef(ChefAccount chef);
+
   Future<void> toggleChefActive(ChefAccount chef);
 
   Future<void> resetUserPassword({

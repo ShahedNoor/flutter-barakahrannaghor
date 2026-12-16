@@ -805,6 +805,108 @@ class RannaghorRemoteDataSourceImpl implements RannaghorRemoteDataSource {
   }
 
   @override
+  Future<void> updateChef({
+    required ChefAccount current,
+    required String staffId,
+    required String name,
+    required ChefShift shift,
+    required String specialty,
+    required bool active,
+    required List<ChefAccount> existingChefs,
+    String? newPassword,
+  }) async {
+    final nextId = normalizeDigits(staffId)
+        .trim()
+        .toUpperCase()
+        .replaceAll(RegExp(r'[^A-Z0-9_-]'), '');
+    if (nextId.length < 2 || nextId.length > 24) {
+      throw const ServerFailure(
+        'স্টাফ আইডি ২ থেকে ২৪ অক্ষরের হতে হবে (ইংরেজি অক্ষর, সংখ্যা, - বা _)।',
+      );
+    }
+
+    final cleanName = name.trim();
+    if (cleanName.isEmpty) {
+      throw const ServerFailure('শেফের নাম লিখুন।');
+    }
+
+    final oldId = current.staffId.trim().toUpperCase();
+    final idChanged = nextId != oldId;
+
+    if (idChanged) {
+      if (existingChefs.any(
+        (c) =>
+            c.id != current.id &&
+            normalizeDigits(c.staffId).trim().toUpperCase() == nextId,
+      )) {
+        throw ServerFailure(
+          'স্টাফ আইডি $nextId ইতিমধ্যে অন্য শেফের জন্য ব্যবহৃত হচ্ছে।',
+        );
+      }
+      final seatSnap = await _db.collection('publicMembers').doc(nextId).get();
+      if (seatSnap.exists) {
+        throw const ServerFailure(
+          'এই আইডিটি একটি সদস্য সিট নম্বর হিসেবে ব্যবহৃত হচ্ছে।',
+        );
+      }
+      final aliasSnap = await _db.collection('staffLogins').doc(nextId).get();
+      if (aliasSnap.exists && aliasSnap.data()?['uid'] != current.id) {
+        throw const ServerFailure(
+          'এই স্টাফ আইডিটি ইতিমধ্যে অন্য অ্যাকাউন্টে ব্যবহৃত হচ্ছে।',
+        );
+      }
+    }
+
+    final cleanPass = newPassword?.trim() ?? '';
+    if (cleanPass.isNotEmpty && cleanPass.length < 4) {
+      throw const ServerFailure('নতুন পাসওয়ার্ড অন্তত ৪ অক্ষরের হতে হবে।');
+    }
+
+    if (cleanPass.isNotEmpty || idChanged) {
+      await _callAdminUpdateUserAuth(
+        targetUid: current.id,
+        newPassword: cleanPass.isEmpty ? null : cleanPass,
+        newStaffId: idChanged ? nextId : null,
+      );
+    }
+
+    final cleanSpecialty =
+        specialty.trim().isEmpty ? 'সাধারণ রান্না' : specialty.trim();
+
+    final batch = _db.batch();
+    batch.update(_db.collection('users').doc(current.id), {
+      'staffId': nextId,
+      'name': cleanName,
+      'shift': shift.firestoreValue,
+      'specialty': cleanSpecialty,
+      'active': active,
+      'updatedAt': FieldValue.serverTimestamp(),
+    });
+
+    if (idChanged && oldId.isNotEmpty) {
+      batch.delete(_db.collection('staffLogins').doc(oldId));
+    }
+    batch.set(_db.collection('staffLogins').doc(nextId), {
+      'staffId': nextId,
+      'authEmail': _toStaffAuthEmail(nextId),
+      'uid': current.id,
+      'updatedAt': FieldValue.serverTimestamp(),
+    });
+    await batch.commit();
+  }
+
+  @override
+  Future<void> deleteChef(ChefAccount chef) async {
+    final batch = _db.batch();
+    batch.delete(_db.collection('users').doc(chef.id));
+    final cleanId = chef.staffId.trim().toUpperCase();
+    if (cleanId.isNotEmpty) {
+      batch.delete(_db.collection('staffLogins').doc(cleanId));
+    }
+    await batch.commit();
+  }
+
+  @override
   Future<void> toggleChefActive(ChefAccount chef) async {
     await _db.collection('users').doc(chef.id).update({
       'active': !chef.active,
@@ -833,6 +935,7 @@ class RannaghorRemoteDataSourceImpl implements RannaghorRemoteDataSource {
     required String targetUid,
     String? newPassword,
     String? newSeatNumber,
+    String? newStaffId,
   }) async {
     final currentUser = _auth.currentUser;
     if (currentUser == null) {
@@ -846,6 +949,7 @@ class RannaghorRemoteDataSourceImpl implements RannaghorRemoteDataSource {
           'targetUid': targetUid,
           if (newPassword != null) 'newPassword': newPassword,
           if (newSeatNumber != null) 'newSeatNumber': newSeatNumber,
+          if (newStaffId != null) 'newStaffId': newStaffId,
         },
         options: Options(
           headers: {'Authorization': 'Bearer $idToken'},

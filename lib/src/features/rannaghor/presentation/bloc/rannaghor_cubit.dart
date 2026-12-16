@@ -543,6 +543,33 @@ class RannaghorCubit extends Cubit<RannaghorState>
     return res.fold((f) => f.message, (_) => null);
   }
 
+  Future<String?> updateChef({
+    required ChefAccount current,
+    required String staffId,
+    required String name,
+    required ChefShift shift,
+    required String specialty,
+    required bool active,
+    String? newPassword,
+  }) async {
+    final res = await _repository.updateChef(
+      current: current,
+      staffId: staffId,
+      name: name,
+      shift: shift,
+      specialty: specialty,
+      active: active,
+      existingChefs: state.chefs,
+      newPassword: newPassword,
+    );
+    return res.fold((f) => f.message, (_) => null);
+  }
+
+  Future<String?> deleteChef(ChefAccount chef) async {
+    final res = await _repository.deleteChef(chef);
+    return res.fold((f) => f.message, (_) => null);
+  }
+
   Future<String?> toggleChefActive(ChefAccount chef) async {
     final res = await _repository.toggleChefActive(chef);
     return res.fold((f) => f.message, (_) => null);

@@ -738,9 +738,12 @@ class _BazarExpenseSectionState extends State<BazarExpenseSection> {
                     Expanded(
                       child: _DatePickChip(
                         label: 'শুধু নির্বাচিত তারিখ',
+                        icon: Icons.calendar_today_rounded,
                         selected: !_adminShowWholeMonth,
-                        onTap: () =>
-                            setState(() => _adminShowWholeMonth = false),
+                        onTap: () async {
+                          setState(() => _adminShowWholeMonth = false);
+                          await _pickDate();
+                        },
                       ),
                     ),
                   ],
@@ -878,14 +881,17 @@ class _DatePickChip extends StatelessWidget {
     required this.label,
     required this.selected,
     required this.onTap,
+    this.icon,
   });
 
   final String label;
   final bool selected;
   final VoidCallback onTap;
+  final IconData? icon;
 
   @override
   Widget build(BuildContext context) {
+    final fg = selected ? Colors.white : const Color(0xFF1C1917);
     return InkWell(
       onTap: onTap,
       borderRadius: BorderRadius.circular(12),
@@ -898,14 +904,26 @@ class _DatePickChip extends StatelessWidget {
             color: selected ? const Color(0xFF1C1917) : const Color(0xFFE7E2D8),
           ),
         ),
-        child: Text(
-          label,
-          textAlign: TextAlign.center,
-          maxLines: 1,
-          overflow: TextOverflow.ellipsis,
-          style: Theme.of(context).textTheme.labelLarge?.copyWith(
-                color: selected ? Colors.white : const Color(0xFF1C1917),
+        child: Row(
+          mainAxisAlignment: MainAxisAlignment.center,
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            if (icon != null) ...[
+              Icon(icon, size: 15, color: fg),
+              const SizedBox(width: 5),
+            ],
+            Flexible(
+              child: Text(
+                label,
+                textAlign: TextAlign.center,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: Theme.of(context).textTheme.labelLarge?.copyWith(
+                      color: fg,
+                    ),
               ),
+            ),
+          ],
         ),
       ),
     );

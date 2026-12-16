@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
 
+import '../../domain/entities/chef_account.dart';
 import '../../domain/entities/meal_order.dart';
 import '../../domain/entities/member_account.dart';
 import '../../domain/entities/rannaghor_enums.dart';
@@ -21,6 +22,113 @@ void _toast(BuildContext context, String msg, {bool isError = false}) {
     );
 }
 
+/// Safe deletion popup requiring the admin to type "delete" and tap OK.
+Future<bool> _showTypeDeleteConfirmDialog(
+  BuildContext context, {
+  required String title,
+  required String subtitle,
+}) async {
+  final ctrl = TextEditingController();
+  final result = await showDialog<bool>(
+    context: context,
+    builder: (dialogCtx) {
+      final colors = Theme.of(dialogCtx).colorScheme;
+      final textTheme = Theme.of(dialogCtx).textTheme;
+      return StatefulBuilder(
+        builder: (ctx, setLocal) {
+          final isMatch = ctrl.text.trim().toLowerCase() == 'delete';
+          return AlertDialog(
+            insetPadding:
+                const EdgeInsets.symmetric(horizontal: 14, vertical: 24),
+            title: Row(
+              children: [
+                const Icon(
+                  Icons.warning_amber_rounded,
+                  color: Color(0xFFB91C1C),
+                  size: 26,
+                ),
+                const SizedBox(width: 8),
+                Expanded(
+                  child: Text(
+                    title,
+                    style: textTheme.titleLarge?.copyWith(
+                      color: colors.onSurface,
+                      fontWeight: FontWeight.w800,
+                    ),
+                  ),
+                ),
+              ],
+            ),
+            content: SizedBox(
+              width: double.maxFinite,
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    subtitle,
+                    style: textTheme.bodyMedium?.copyWith(
+                      color: colors.onSurfaceVariant,
+                      fontWeight: FontWeight.w600,
+                    ),
+                  ),
+                  const SizedBox(height: 14),
+                  Text(
+                    'মুছে ফেলার জন্য নিচে "delete" লিখুন এবং ওকে চাপুন:',
+                    style: textTheme.titleSmall?.copyWith(
+                      color: colors.onSurface,
+                      fontWeight: FontWeight.w800,
+                    ),
+                  ),
+                  const SizedBox(height: 8),
+                  TextField(
+                    controller: ctrl,
+                    autofocus: true,
+                    autocorrect: false,
+                    enableSuggestions: false,
+                    onChanged: (_) => setLocal(() {}),
+                    decoration: const InputDecoration(
+                      hintText: 'delete',
+                    ),
+                  ),
+                ],
+              ),
+            ),
+            actionsPadding: const EdgeInsets.fromLTRB(16, 0, 16, 16),
+            actions: [
+              Row(
+                children: [
+                  Expanded(
+                    child: OutlinedButton(
+                      onPressed: () => Navigator.of(dialogCtx).pop(false),
+                      child: const Text('বাতিল'),
+                    ),
+                  ),
+                  const SizedBox(width: 10),
+                  Expanded(
+                    child: ElevatedButton(
+                      onPressed: isMatch
+                          ? () => Navigator.of(dialogCtx).pop(true)
+                          : null,
+                      style: ElevatedButton.styleFrom(
+                        backgroundColor: const Color(0xFFB91C1C),
+                        foregroundColor: Colors.white,
+                      ),
+                      child: const Text('ওকে'),
+                    ),
+                  ),
+                ],
+              ),
+            ],
+          );
+        },
+      );
+    },
+  );
+  ctrl.dispose();
+  return result ?? false;
+}
+
 // ════════════════════════════════════════════════════════════════════════════
 // TAB 4: CHEFS & STAFF (Add Chef + Toggle Active + Reset Password)
 // ════════════════════════════════════════════════════════════════════════════
@@ -34,16 +142,20 @@ class AdminChefsTab extends StatefulWidget {
 }
 
 class _AdminChefsTabState extends State<AdminChefsTab> {
+  final _scrollCtrl = ScrollController();
+  ChefAccount? _editing;
   final _idCtrl = TextEditingController();
   final _nameCtrl = TextEditingController();
   final _specialtyCtrl = TextEditingController();
   final _passCtrl = TextEditingController(text: 'chef123');
   ChefShift _shift = ChefShift.fullDay;
+  bool _active = true;
   bool _showPass = false;
   bool _saving = false;
 
   @override
   void dispose() {
+    _scrollCtrl.dispose();
     _idCtrl.dispose();
     _nameCtrl.dispose();
     _specialtyCtrl.dispose();
@@ -51,30 +163,79 @@ class _AdminChefsTabState extends State<AdminChefsTab> {
     super.dispose();
   }
 
-  Future<void> _addChef() async {
+  void _resetForm() {
+    setState(() {
+      _editing = null;
+      _idCtrl.clear();
+      _nameCtrl.clear();
+      _specialtyCtrl.clear();
+      _passCtrl.text = 'chef123';
+      _shift = ChefShift.fullDay;
+      _active = true;
+      _showPass = false;
+    });
+  }
+
+  void _startEdit(ChefAccount chef) {
+    setState(() {
+      _editing = chef;
+      _idCtrl.text = chef.staffId;
+      _nameCtrl.text = chef.name;
+      _shift = chef.shift;
+      _specialtyCtrl.text = chef.specialty;
+      _active = chef.active;
+      _passCtrl.clear();
+      _showPass = false;
+    });
+    if (_scrollCtrl.hasClients) {
+      _scrollCtrl.animateTo(
+        0,
+        duration: const Duration(milliseconds: 350),
+        curve: Curves.easeOut,
+      );
+    }
+  }
+
+  Future<void> _submitChef() async {
     if (_idCtrl.text.trim().isEmpty || _nameCtrl.text.trim().isEmpty) {
       _toast(context, 'স্টাফ আইডি ও শেফের নাম লিখুন।', isError: true);
       return;
     }
     setState(() => _saving = true);
-    final err = await context.read<RannaghorCubit>().addChef(
-          staffId: _idCtrl.text,
-          name: _nameCtrl.text,
-          shift: _shift,
-          specialty: _specialtyCtrl.text,
-          password: _passCtrl.text,
-        );
+    String? err;
+    if (_editing != null) {
+      err = await context.read<RannaghorCubit>().updateChef(
+            current: _editing!,
+            staffId: _idCtrl.text,
+            name: _nameCtrl.text,
+            shift: _shift,
+            specialty: _specialtyCtrl.text,
+            active: _active,
+            newPassword: _passCtrl.text.trim().isEmpty ? null : _passCtrl.text,
+          );
+    } else {
+      err = await context.read<RannaghorCubit>().addChef(
+            staffId: _idCtrl.text,
+            name: _nameCtrl.text,
+            shift: _shift,
+            specialty: _specialtyCtrl.text,
+            password: _passCtrl.text,
+          );
+    }
     if (!mounted) return;
     setState(() => _saving = false);
     if (err != null) {
       _toast(context, err, isError: true);
       return;
     }
-    _idCtrl.clear();
-    _nameCtrl.clear();
-    _specialtyCtrl.clear();
-    _passCtrl.text = 'chef123';
-    _toast(context, 'নতুন শেফ সফলভাবে যোগ করা হয়েছে।');
+    final wasEdit = _editing != null;
+    _resetForm();
+    _toast(
+      context,
+      wasEdit
+          ? 'শেফ / স্টাফের তথ্য সফলভাবে আপডেট হয়েছে।'
+          : 'নতুন শেফ সফলভাবে যোগ করা হয়েছে।',
+    );
   }
 
   Future<void> _showResetChefPassDialog(
@@ -146,6 +307,7 @@ class _AdminChefsTabState extends State<AdminChefsTab> {
     final textTheme = Theme.of(context).textTheme;
 
     return ListView(
+      controller: _scrollCtrl,
       padding: const EdgeInsets.all(14),
       children: [
         Container(
@@ -153,12 +315,31 @@ class _AdminChefsTabState extends State<AdminChefsTab> {
           decoration: BoxDecoration(
             color: Colors.white,
             borderRadius: BorderRadius.circular(22),
-            border: Border.all(color: colors.outlineVariant, width: 1.5),
+            border: Border.all(
+              color: _editing != null ? colors.primary : colors.outlineVariant,
+              width: _editing != null ? 2 : 1.5,
+            ),
           ),
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
-              Text('নতুন শেফ যোগ করুন', style: textTheme.titleLarge),
+              Row(
+                children: [
+                  Expanded(
+                    child: Text(
+                      _editing != null
+                          ? 'শেফ / স্টাফ তথ্য পরিবর্তন (${_editing!.staffId})'
+                          : 'নতুন শেফ যোগ করুন',
+                      style: textTheme.titleLarge,
+                    ),
+                  ),
+                  if (_editing != null)
+                    TextButton(
+                      onPressed: _resetForm,
+                      child: const Text('বাতিল'),
+                    ),
+                ],
+              ),
               const SizedBox(height: 12),
               TextField(
                 controller: _idCtrl,
@@ -176,6 +357,8 @@ class _AdminChefsTabState extends State<AdminChefsTab> {
                 children: [
                   Expanded(
                     child: DropdownButtonFormField<ChefShift>(
+                      key: ValueKey(
+                          'chef-shift-${_editing?.id ?? 'new'}-${_shift.name}'),
                       initialValue: _shift,
                       decoration: const InputDecoration(labelText: 'শিফট'),
                       items: [
@@ -196,7 +379,9 @@ class _AdminChefsTabState extends State<AdminChefsTab> {
                       controller: _passCtrl,
                       obscureText: !_showPass,
                       decoration: InputDecoration(
-                        labelText: 'পাসওয়ার্ড *',
+                        labelText: _editing != null
+                            ? 'নতুন পাসওয়ার্ড (ঐচ্ছিক)'
+                            : 'পাসওয়ার্ড *',
                         suffixIcon: IconButton(
                           onPressed: () =>
                               setState(() => _showPass = !_showPass),
@@ -211,6 +396,33 @@ class _AdminChefsTabState extends State<AdminChefsTab> {
                   ),
                 ],
               ),
+              if (_editing != null) ...[
+                const SizedBox(height: 4),
+                Text(
+                  'নতুন পাসওয়ার্ড সেট করতে লিখুন (অন্তত ৪ অক্ষর), না হলে ফাঁকা রাখুন।',
+                  style: textTheme.bodySmall?.copyWith(
+                    color: colors.onSurfaceVariant,
+                  ),
+                ),
+                const SizedBox(height: 10),
+                Material(
+                  color: colors.surface,
+                  shape: RoundedRectangleBorder(
+                    borderRadius: BorderRadius.circular(14),
+                    side: BorderSide(color: colors.outlineVariant),
+                  ),
+                  clipBehavior: Clip.antiAlias,
+                  child: SwitchListTile(
+                    dense: true,
+                    title: Text(
+                      _active ? 'দায়িত্বে আছেন (সক্রিয়)' : 'ছুটিতে / স্থগিত',
+                      style: textTheme.titleSmall,
+                    ),
+                    value: _active,
+                    onChanged: (v) => setState(() => _active = v),
+                  ),
+                ),
+              ],
               const SizedBox(height: 10),
               TextField(
                 controller: _specialtyCtrl,
@@ -220,9 +432,23 @@ class _AdminChefsTabState extends State<AdminChefsTab> {
               ),
               const SizedBox(height: 14),
               ElevatedButton.icon(
-                onPressed: _saving ? null : _addChef,
-                icon: const Icon(Icons.add_rounded),
-                label: Text(_saving ? 'যোগ হচ্ছে...' : 'শেফ যোগ করুন'),
+                onPressed: _saving ? null : _submitChef,
+                style: ElevatedButton.styleFrom(
+                  backgroundColor: _editing != null
+                      ? const Color(0xFF117A37)
+                      : colors.primary,
+                  foregroundColor: Colors.white,
+                ),
+                icon: Icon(
+                  _editing != null ? Icons.check_rounded : Icons.add_rounded,
+                ),
+                label: Text(
+                  _saving
+                      ? 'সংরক্ষণ হচ্ছে...'
+                      : (_editing != null
+                          ? 'তথ্য আপডেট করুন'
+                          : 'শেফ যোগ করুন'),
+                ),
               ),
             ],
           ),
@@ -240,7 +466,12 @@ class _AdminChefsTabState extends State<AdminChefsTab> {
             decoration: BoxDecoration(
               color: Colors.white,
               borderRadius: BorderRadius.circular(18),
-              border: Border.all(color: colors.outlineVariant),
+              border: Border.all(
+                color: _editing?.id == chef.id
+                    ? colors.primary
+                    : colors.outlineVariant,
+                width: _editing?.id == chef.id ? 2 : 1,
+              ),
             ),
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
@@ -286,14 +517,54 @@ class _AdminChefsTabState extends State<AdminChefsTab> {
                   ],
                 ),
                 const SizedBox(height: 8),
-                OutlinedButton.icon(
-                  onPressed: () => _showResetChefPassDialog(
-                    context,
-                    uid: chef.id,
-                    label: '${chef.name} (${chef.staffId})',
-                  ),
-                  icon: const Icon(Icons.lock_reset_rounded, size: 18),
-                  label: const Text('পাসওয়ার্ড পরিবর্তন'),
+                Wrap(
+                  spacing: 8,
+                  runSpacing: 6,
+                  crossAxisAlignment: WrapCrossAlignment.center,
+                  children: [
+                    OutlinedButton.icon(
+                      onPressed: () => _startEdit(chef),
+                      icon: const Icon(Icons.edit_rounded, size: 17),
+                      label: const Text('এডিট'),
+                    ),
+                    OutlinedButton.icon(
+                      onPressed: () => _showResetChefPassDialog(
+                        context,
+                        uid: chef.id,
+                        label: '${chef.name} (${chef.staffId})',
+                      ),
+                      icon: const Icon(Icons.lock_reset_rounded, size: 17),
+                      label: const Text('পাসওয়ার্ড'),
+                    ),
+                    IconButton(
+                      onPressed: () async {
+                        final confirmed = await _showTypeDeleteConfirmDialog(
+                          context,
+                          title: 'শেফ / স্টাফ মুছে ফেলবেন?',
+                          subtitle:
+                              '${chef.staffId} — ${chef.name} স্থায়ীভাবে তালিকা থেকে মুছে যাবে।',
+                        );
+                        if (!confirmed || !context.mounted) return;
+                        if (_editing?.id == chef.id) _resetForm();
+                        final err = await context
+                            .read<RannaghorCubit>()
+                            .deleteChef(chef);
+                        if (context.mounted) {
+                          _toast(
+                            context,
+                            err ??
+                                '${chef.name} (${chef.staffId}) মুছে ফেলা হয়েছে।',
+                            isError: err != null,
+                          );
+                        }
+                      },
+                      icon: const Icon(
+                        Icons.delete_outline_rounded,
+                        color: Color(0xFFB91C1C),
+                      ),
+                      tooltip: 'মুছুন',
+                    ),
+                  ],
                 ),
               ],
             ),
@@ -460,6 +731,7 @@ class AdminMembersTab extends StatefulWidget {
 }
 
 class _AdminMembersTabState extends State<AdminMembersTab> {
+  final _scrollCtrl = ScrollController();
   MemberAccount? _editing;
   final _seatCtrl = TextEditingController();
   final _nameCtrl = TextEditingController();
@@ -474,6 +746,7 @@ class _AdminMembersTabState extends State<AdminMembersTab> {
 
   @override
   void dispose() {
+    _scrollCtrl.dispose();
     _seatCtrl.dispose();
     _nameCtrl.dispose();
     _nidCtrl.dispose();
@@ -513,6 +786,13 @@ class _AdminMembersTabState extends State<AdminMembersTab> {
       _passCtrl.clear();
       _showPass = false;
     });
+    if (_scrollCtrl.hasClients) {
+      _scrollCtrl.animateTo(
+        0,
+        duration: const Duration(milliseconds: 350),
+        curve: Curves.easeOut,
+      );
+    }
   }
 
   Future<void> _submit() async {
@@ -574,6 +854,7 @@ class _AdminMembersTabState extends State<AdminMembersTab> {
     final textTheme = Theme.of(context).textTheme;
 
     return ListView(
+      controller: _scrollCtrl,
       padding: const EdgeInsets.all(14),
       children: [
         Container(
@@ -665,6 +946,8 @@ class _AdminMembersTabState extends State<AdminMembersTab> {
                 children: [
                   Expanded(
                     child: DropdownButtonFormField<String>(
+                      key: ValueKey(
+                          'member-floor-${_editing?.id ?? 'new'}-$_floor'),
                       initialValue: _floor,
                       isExpanded: true,
                       decoration: const InputDecoration(labelText: 'তলা *'),
@@ -680,6 +963,8 @@ class _AdminMembersTabState extends State<AdminMembersTab> {
                   const SizedBox(width: 10),
                   Expanded(
                     child: DropdownButtonFormField<String>(
+                      key: ValueKey(
+                          'member-room-${_editing?.id ?? 'new'}-$_roomType'),
                       initialValue: _roomType,
                       isExpanded: true,
                       decoration:
@@ -830,6 +1115,13 @@ class _AdminMembersTabState extends State<AdminMembersTab> {
                     const SizedBox(width: 8),
                     IconButton(
                       onPressed: () async {
+                        final confirmed = await _showTypeDeleteConfirmDialog(
+                          context,
+                          title: 'সদস্য মুছে ফেলবেন?',
+                          subtitle:
+                              'সিট ${toBanglaDigits(m.seatNumber)} — ${m.name} স্থায়ীভাবে তালিকা থেকে মুছে যাবে।',
+                        );
+                        if (!confirmed || !context.mounted) return;
                         if (_editing?.id == m.id) _resetForm();
                         await context.read<RannaghorCubit>().deleteMember(m);
                         if (context.mounted) {

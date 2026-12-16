@@ -281,6 +281,40 @@ class RannaghorRepositoryImpl implements RannaghorRepository {
       );
 
   @override
+  FutureEither<void> updateChef({
+    required ChefAccount current,
+    required String staffId,
+    required String name,
+    required ChefShift shift,
+    required String specialty,
+    required bool active,
+    required List<ChefAccount> existingChefs,
+    String? newPassword,
+  }) =>
+      runTask(
+        () => _remote.updateChef(
+          current: current,
+          staffId: staffId,
+          name: name,
+          shift: shift,
+          specialty: specialty,
+          active: active,
+          existingChefs: existingChefs,
+          newPassword: newPassword,
+        ),
+        operation: 'rannaghor.updateChef',
+        category: LogCategory.app,
+        requiresNetwork: true,
+      );
+
+  @override
+  FutureEither<void> deleteChef(ChefAccount chef) => runTask(
+        () => _remote.deleteChef(chef),
+        operation: 'rannaghor.deleteChef',
+        category: LogCategory.app,
+      );
+
+  @override
   FutureEither<void> toggleChefActive(ChefAccount chef) => runTask(
         () => _remote.toggleChefActive(chef),
         operation: 'rannaghor.toggleChefActive',
